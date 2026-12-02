@@ -1,0 +1,34 @@
+﻿# 构建
+build/
+build_mingw/
+cmake-build-*/
+out/
+.vs/
+.idea/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# 编译产物（不含 assets 下的 Wavefront .obj 网格）
+*.exe
+*.pdb
+*.o
+*.a
+*.lib
+*.dll
+*.ilk
+*.exp
+*.obj
+!assets/*.obj
+
+# 运行/本地
+imgui.ini
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+
+# 依赖拉取缓存
+_deps/
