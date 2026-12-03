@@ -6,7 +6,7 @@
 #include <unordered_set>
 #include <vector>
 
-enum class ToolType { Rect = 0, Polyline = 1, FacePick = 2 };
+enum class ToolType { Rect = 0, Polyline = 1, FacePick = 2, Measure = 3 };
 // A 整 cell | B 中点细分（近似） | C 沿选区边求交剖分
 enum class EditMode { WholeCell = 0, ClipSubdiv = 1, ClipExact = 2 };
 

@@ -62,9 +62,11 @@ add_executable(MeshSelectEdit
   src/render/Camera.cpp
   src/render/GlUtils.cpp
   src/render/MeshRenderer.cpp
+  src/render/MeasureRenderer.cpp
   src/render/IdPicker.cpp
   src/select/SelectTools.cpp
   src/edit/ClipByLoop.cpp
+  src/measure/Measure.cpp
   third_party/glad/src/glad.c
 )
 

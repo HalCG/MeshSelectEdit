@@ -27,6 +27,7 @@ void SelectTools::commitPolylineClosed() {
 
 void SelectTools::onMouseButton(int button, bool pressed, float x, float y, bool /*shift*/) {
     if (button != 0) return;
+    if (tool == ToolType::Measure) return; // 由 Application / MeasureSession 处理
 
     if (tool == ToolType::FacePick) {
         if (!pressed) return;

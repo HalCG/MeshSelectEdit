@@ -1,7 +1,9 @@
 #pragma once
 #include "mesh/TriMesh.hpp"
+#include "measure/Measure.hpp"
 #include "render/Camera.hpp"
 #include "render/MeshRenderer.hpp"
+#include "render/MeasureRenderer.hpp"
 #include "render/IdPicker.hpp"
 #include "select/SelectTools.hpp"
 #include "edit/ClipByLoop.hpp"
@@ -38,8 +40,10 @@ private:
     TriMesh mesh_;
     Camera camera_;
     MeshRenderer renderer_;
+    MeasureRenderer measureRenderer_;
     IdPicker picker_;
     SelectTools tools_;
+    MeasureSession measure_;
 
     std::unordered_set<uint32_t> selected_;
     std::string status_ = "就绪";

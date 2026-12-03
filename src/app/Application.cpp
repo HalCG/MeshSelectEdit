@@ -9,6 +9,8 @@
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cstdio>
+#include <sstream>
+#include <iomanip>
 
 bool Application::init(GLFWwindow* window, const std::string& objPath, std::string& err) {
     window_ = window;
@@ -16,6 +18,7 @@ bool Application::init(GLFWwindow* window, const std::string& objPath, std::stri
     glfwGetFramebufferSize(window_, &fbW_, &fbH_);
 
     if (!renderer_.init(err)) return false;
+    if (!measureRenderer_.init(err)) return false;
     if (!picker_.init(err)) return false;
     picker_.resize(fbW_, fbH_);
     tools_.setFramebufferSize(fbW_, fbH_);
@@ -26,6 +29,7 @@ bool Application::init(GLFWwindow* window, const std::string& objPath, std::stri
 
 void Application::shutdown() {
     picker_.shutdown();
+    measureRenderer_.shutdown();
     renderer_.shutdown();
 }
 
@@ -72,6 +76,8 @@ void Application::reloadMesh(const std::string& path) {
     mesh_ = std::move(m);
     selected_.clear();
     tools_.clearSelectionVisual();
+    measure_.clearAll();
+    measure_.invalidateGraph();
     syncGpu();
     tryLoadTextureBesideObj(path);
 }
@@ -115,6 +121,12 @@ void Application::onMouseButton(int button, int action, int mods) {
     }
     if (button == GLFW_MOUSE_BUTTON_LEFT) {
         bool pressed = action == GLFW_PRESS;
+        if (tools_.tool == ToolType::Measure) {
+            if (pressed) {
+                status_ = measure_.onClick(mesh_, camera_, sx, sy, fbW_, fbH_);
+            }
+            return;
+        }
         // 多段线双击闭合在 SelectTools 内自判定（不依赖当帧 ImGui）
         tools_.onMouseButton(0, pressed, sx, sy, (mods & GLFW_MOD_SHIFT) != 0);
         if (tools_.hasPendingCommit()) doCommit();
@@ -141,7 +153,12 @@ void Application::onCursorPos(double x, double y) {
         lastY_ = y;
         return;
     }
-    if (!io.WantCaptureMouse) tools_.onMouseMove(sx, sy);
+    if (!io.WantCaptureMouse) {
+        if (tools_.tool == ToolType::Measure)
+            measure_.setHover(mesh_, camera_, sx, sy, fbW_, fbH_);
+        else
+            tools_.onMouseMove(sx, sy);
+    }
 }
 
 void Application::onScroll(double, double yoff) {
@@ -154,7 +171,23 @@ void Application::onKey(int key, int action, int) {
     if (key == GLFW_KEY_1) tools_.tool = ToolType::Rect;
     if (key == GLFW_KEY_2) tools_.tool = ToolType::Polyline;
     if (key == GLFW_KEY_3) tools_.tool = ToolType::FacePick;
-    if (key == GLFW_KEY_TAB) {
+    if (key == GLFW_KEY_4) {
+        tools_.tool = ToolType::Measure;
+        status_ = "测量工具（M：沿边 / 直线 / 投面 / 测地）";
+    }
+    if (key == GLFW_KEY_M && tools_.tool == ToolType::Measure) {
+        measure_.kind = MeasureKind((int(measure_.kind) + 1) % kMeasureKindCount);
+        measure_.clearPending();
+        if (measure_.kind == MeasureKind::EdgePath)
+            status_ = "测量子模式：沿边 Dijkstra";
+        else if (measure_.kind == MeasureKind::Euclidean)
+            status_ = "测量子模式：空间直线";
+        else if (measure_.kind == MeasureKind::SurfaceProject)
+            status_ = "测量子模式：投面累加（跟视角）";
+        else
+            status_ = "测量子模式：细分图测地 Dijkstra（无关视角）";
+    }
+    if (key == GLFW_KEY_TAB && tools_.tool != ToolType::Measure) {
         tools_.mode = EditMode((int(tools_.mode) + 1) % 3);
         if (tools_.mode == EditMode::WholeCell)
             status_ = "模式 A：整 cell 擦内部";
@@ -174,11 +207,26 @@ void Application::onKey(int key, int action, int) {
         if (tools_.hasPendingCommit()) doCommit();
     }
     if (key == GLFW_KEY_ESCAPE) {
+        if (tools_.tool == ToolType::Measure) {
+            if (measure_.hasPending()) {
+                measure_.clearPending();
+                status_ = "已取消当前测点";
+            } else {
+                measure_.clearAll();
+                status_ = "已清空全部测量线";
+            }
+            return;
+        }
         tools_.onKeyEscape();
         selected_.clear();
         status_ = "已取消 / 清空选区";
     }
     if (key == GLFW_KEY_DELETE || key == GLFW_KEY_BACKSPACE) {
+        if (tools_.tool == ToolType::Measure) {
+            measure_.popLast();
+            status_ = "已删最后一条测量 | 剩余=" + std::to_string(measure_.polylines().size());
+            return;
+        }
         if (tools_.mode == EditMode::WholeCell) deleteSelected();
     }
 }
@@ -207,6 +255,8 @@ void Application::doCommit() {
         }
         mesh_.deleteCells(r.cellIds);
         selected_.clear();
+        measure_.clearAll();
+        measure_.invalidateGraph();
         syncGpu();
         status_ = "A 整 cell 擦内部 删除=" + std::to_string(n) +
                   " | 剩余三角=" + std::to_string(mesh_.triangleCount());
@@ -269,6 +319,8 @@ void Application::doCommit() {
     if (!cr.ok) {
         status_ = "裁剪失败: " + cr.message;
     } else {
+        measure_.clearAll();
+        measure_.invalidateGraph();
         syncGpu();
         tools_.clearSelectionVisual();
         status_ = std::string(exact ? "C 沿线剖" : "B 中点细分") +
@@ -284,6 +336,8 @@ void Application::deleteSelected() {
     }
     mesh_.deleteCells(selected_);
     selected_.clear();
+    measure_.clearAll();
+    measure_.invalidateGraph();
     syncGpu();
     status_ = "已删选中，三角=" + std::to_string(mesh_.triangleCount());
 }
@@ -318,6 +372,23 @@ void Application::drawOverlay() {
         }
         for (auto& p : path) dl->AddCircleFilled(toWin(p), 3.0f, col);
     }
+
+    // 测量长度标签（屏幕投影；线本身是三维 Actor）
+    for (const auto& line : measure_.polylines()) {
+        if (line.points.size() < 2) continue;
+        Vec3 mid = line.points[line.points.size() / 2];
+        if (line.points.size() == 2) mid = (line.points[0] + line.points[1]) * 0.5f;
+        Vec2 sp;
+        if (!camera_.worldToScreen(mid, fbW_, fbH_, sp)) continue;
+        std::ostringstream os;
+        os << std::fixed << std::setprecision(3) << line.length;
+        if (line.kind == MeasureKind::EdgePath) os << " edge";
+        else if (line.kind == MeasureKind::SurfaceProject) os << " proj";
+        else if (line.kind == MeasureKind::SurfaceGeodesic) os << " geo";
+        else os << " euc";
+        ImVec2 tp = toWin(sp);
+        dl->AddText(ImVec2(tp.x + 6.0f, tp.y - 14.0f), IM_COL32(255, 240, 120, 255), os.str().c_str());
+    }
 }
 
 void Application::frame() {
@@ -334,17 +405,54 @@ void Application::frame() {
     int tool = int(tools_.tool);
     ImGui::RadioButton("1 Rect", &tool, 0); ImGui::SameLine();
     ImGui::RadioButton("2 Polyline", &tool, 1); ImGui::SameLine();
-    ImGui::RadioButton("3 FacePick", &tool, 2);
+    ImGui::RadioButton("3 FacePick", &tool, 2); ImGui::SameLine();
+    ImGui::RadioButton("4 Measure", &tool, 3);
     tools_.tool = ToolType(tool);
 
-    int mode = int(tools_.mode);
-    ImGui::Text("擦内部 / 留外部 (Tab)");
-    ImGui::RadioButton("A 整cell", &mode, 0); ImGui::SameLine();
-    ImGui::RadioButton("B 细分", &mode, 1); ImGui::SameLine();
-    ImGui::RadioButton("C 沿线切", &mode, 2);
-    tools_.mode = EditMode(mode);
-    ImGui::TextWrapped(
-        "A：整 cell。B：中点细分（易锯齿）。C：沿矩形/折线边求交切开再删。折线：单击加点，双击首尾闭合提交。");
+    if (tools_.tool == ToolType::Measure) {
+        int mk = int(measure_.kind);
+        ImGui::Text("测量子模式 (M)");
+        ImGui::RadioButton("沿边", &mk, 0); ImGui::SameLine();
+        ImGui::RadioButton("直线", &mk, 1); ImGui::SameLine();
+        ImGui::RadioButton("投面", &mk, 2); ImGui::SameLine();
+        ImGui::RadioButton("测地", &mk, 3);
+        if (MeasureKind(mk) != measure_.kind) {
+            measure_.kind = MeasureKind(mk);
+            measure_.clearPending();
+        }
+        if (measure_.kind == MeasureKind::SurfaceProject) {
+            int n = measure_.projectSamples;
+            if (ImGui::SliderInt("投面采样", &n, 8, 128)) measure_.projectSamples = n;
+        }
+        if (measure_.kind == MeasureKind::SurfaceGeodesic) {
+            int n = measure_.geodesicSubdiv;
+            if (ImGui::SliderInt("边细分", &n, 2, 8)) {
+                measure_.geodesicSubdiv = n;
+                measure_.invalidateGraph();
+            }
+        }
+        ImGui::TextWrapped(
+            "沿边/测地：同一套 Dijkstra，测地用更密的细分图（可穿三角、无关视角）。"
+            "投面：屏幕采样再射线打面（跟视角）。直线：空间弦。");
+        if (ImGui::Button("删末条测量")) {
+            measure_.popLast();
+            status_ = "已删最后一条测量 | 剩余=" + std::to_string(measure_.polylines().size());
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("清空测量")) {
+            measure_.clearAll();
+            status_ = "已清空全部测量线";
+        }
+    } else {
+        int mode = int(tools_.mode);
+        ImGui::Text("擦内部 / 留外部 (Tab)");
+        ImGui::RadioButton("A 整cell", &mode, 0); ImGui::SameLine();
+        ImGui::RadioButton("B 细分", &mode, 1); ImGui::SameLine();
+        ImGui::RadioButton("C 沿线切", &mode, 2);
+        tools_.mode = EditMode(mode);
+        ImGui::TextWrapped(
+            "A：整 cell。B：中点细分（易锯齿）。C：沿矩形/折线边求交切开再删。折线：单击加点，双击首尾闭合提交。");
+    }
 
     int disp = int(renderer_.displayMode());
     ImGui::Text("显示 (W)");
@@ -356,18 +464,23 @@ void Application::frame() {
     if (ImGui::Button("删除点选面")) deleteSelected();
     ImGui::SameLine();
     if (ImGui::Button("清空 / Esc")) {
-        selected_.clear();
-        tools_.onKeyEscape();
+        if (tools_.tool == ToolType::Measure) {
+            measure_.clearAll();
+            status_ = "已清空全部测量线";
+        } else {
+            selected_.clear();
+            tools_.onKeyEscape();
+        }
     }
     if (ImGui::Button("重载 OBJ / 球")) reloadMesh(objPath_);
     ImGui::Text("Texture: %s", renderer_.hasTexture() ? "yes" : "no");
 
     ImGui::Separator();
-    ImGui::Text("Tris: %zu  Verts: %zu  Selected: %zu", mesh_.triangleCount(), mesh_.vertexCount(),
-                selected_.size());
-    ImGui::BulletText("1 框选 | 2 多段线 | 3 点选面 | Tab A/B/C");
-    ImGui::BulletText("多段线：双击闭合提交（Enter 仍可用）");
-    ImGui::BulletText("擦内部、留外部 | 右键旋转 | 中键平移 | 滚轮缩放");
+    ImGui::Text("Tris: %zu  Verts: %zu  Selected: %zu  Measures: %zu", mesh_.triangleCount(),
+                mesh_.vertexCount(), selected_.size(), measure_.polylines().size());
+    ImGui::BulletText("1 框选 | 2 多段线 | 3 点选面 | 4 测量 | Tab A/B/C");
+    ImGui::BulletText("测量：M 沿边/直线/投面/测地；Esc 取消/清空");
+    ImGui::BulletText("右键旋转 | 中键平移 | 滚轮缩放");
     ImGui::End();
 
     glViewport(0, 0, fbW_, fbH_);
@@ -375,6 +488,12 @@ void Application::frame() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     renderer_.draw(camera_, fbW_, fbH_);
     renderer_.drawSelected(camera_, fbW_, fbH_, selected_);
+
+    const MeshHit* pendA = measure_.hasPending() ? &measure_.pendingA() : nullptr;
+    const MeshHit* hover = nullptr;
+    if (measure_.hasPending() && measure_.pendingBPreview() && measure_.pendingBPreview()->ok)
+        hover = measure_.pendingBPreview();
+    measureRenderer_.draw(camera_, fbW_, fbH_, measure_.polylines(), pendA, hover, measure_.kind);
 
     drawOverlay();
     ImGui::Render();

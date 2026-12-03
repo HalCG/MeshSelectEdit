@@ -1,6 +1,6 @@
 ﻿# MeshSelectEdit
 
-OpenGL 网格框选 / 多段线裁切。语义：擦除选区内部、保留外部；部分裁只处理前层候选。
+OpenGL 网格框选 / 多段线裁切 / 贴面测距。选区语义：擦除内部、保留外部；部分裁只处理前层候选。
 
 | 模式 | 行为 |
 |------|------|
@@ -31,14 +31,15 @@ build_mingw\MeshSelectEdit.exe
 
 | 输入 | 作用 |
 |------|------|
-| 1 / 2 / 3 | 框选 / 多段线 / 点选面 |
-| Tab | A → B → C |
-| LMB | 当前工具 |
+| 1 / 2 / 3 / 4 | 框选 / 多段线 / 点选面 / 测量 |
+| Tab | A → B → C（非测量） |
+| M | 测量：沿边 ↔ 直线 ↔ 投面 ↔ 测地 |
+| LMB | 当前工具（测量：两点贴面） |
 | 双击 / Enter | 多段线闭合提交 |
-| Esc | 取消当前折线 |
+| Esc | 取消当前折线 / 测点；测量再按清空全部 |
 | RMB / MMB / Wheel | 旋转 / 平移 / 缩放 |
 | W | 着色显示切换 |
-| Delete | 删除点选面积累 |
+| Delete | 删点选面 / 删末条测量 |
 
 ## 目录
 
@@ -46,8 +47,9 @@ build_mingw\MeshSelectEdit.exe
 src/
   app/       交互、提交、UI
   select/    框选 / 多段线 / 点选
+  measure/   测距：沿边 / 直线 / 投面累加 / 细分图测地
   edit/      ClipByLoop（B / C）
-  render/    Camera / MeshRenderer / IdPicker
+  render/    Camera / MeshRenderer / MeasureRenderer / IdPicker
   mesh/      TriMesh、OBJ
   math/      向量 / 矩阵 / PIP
 ```
