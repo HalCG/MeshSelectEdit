@@ -88,7 +88,20 @@ onlyCells（前层种子 + 扩环）
 
 将 A、B 投到屏幕，在屏幕线段上按 `projectSamples` 取点，每点再射线打网格得贴面点，相邻距离累加。跟当前相机有关；中间射线未命中则跳过该采样。
 
-## 6. 操作摘要
+## 6. 网格平滑与简化（vcglib）
+
+算法来自 MeshLab 底层 **vcglib**（源码在 `third_party/vcglib`，GPL-3.0），不引入 MeshLab/Qt：
+
+| 功能 | VCG API | UI |
+|------|---------|-----|
+| Laplacian 平滑 | `tri::Smooth::VertexCoordLaplacian` | 迭代次数、Cotangent、是否平滑边界 |
+| Quadric 边坍缩简化 | `TriEdgeCollapseQuadric`（对齐 MeshLab Quadric Decimation） | 目标面数、保边界、最优顶点位置；面板常显当前面数 |
+
+数据流：`TriMesh` → `VcgMesh` → 算法 → 写回 `TriMesh`（`src/mesh/MeshSmooth*` / `MeshSimplify*`）。
+
+**原理（Laplace / QEM、参数含义、与上游文件对照）**：见 [docs/网格平滑与简化原理.md](docs/网格平滑与简化原理.md)。
+
+## 7. 操作摘要
 
 | 输入 | 作用 |
 |------|------|

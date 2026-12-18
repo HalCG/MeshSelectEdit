@@ -4,32 +4,14 @@ project(MeshSelectEdit LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-include(FetchContent)
-set(FETCHCONTENT_QUIET OFF)
-
-# --- GLFW ---
-FetchContent_Declare(
-  glfw
-  GIT_REPOSITORY https://github.com/glfw/glfw.git
-  GIT_TAG 3.4
-)
+# --- GLFW (vendored under third_party; no git required) ---
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(glfw)
+add_subdirectory(third_party/glfw)
 
-# --- Dear ImGui ---
-FetchContent_Declare(
-  imgui
-  GIT_REPOSITORY https://github.com/ocornut/imgui.git
-  GIT_TAG v1.91.0
-)
-FetchContent_GetProperties(imgui)
-if (NOT imgui_POPULATED)
-  FetchContent_Populate(imgui)
-endif()
-
-set(IMGUI_DIR ${imgui_SOURCE_DIR})
+# --- Dear ImGui (vendored) ---
+set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
 add_library(imgui_lib STATIC
   ${IMGUI_DIR}/imgui.cpp
   ${IMGUI_DIR}/imgui_draw.cpp
@@ -59,6 +41,9 @@ add_executable(MeshSelectEdit
   src/main.cpp
   src/app/Application.cpp
   src/mesh/TriMesh.cpp
+  src/mesh/MeshConvert.cpp
+  src/mesh/MeshSmooth.cpp
+  src/mesh/MeshSimplify.cpp
   src/render/Camera.cpp
   src/render/GlUtils.cpp
   src/render/MeshRenderer.cpp
@@ -70,10 +55,15 @@ add_executable(MeshSelectEdit
   third_party/glad/src/glad.c
 )
 
+# vcglib (MeshLab backend): header-only algorithms under third_party/vcglib
+set(VCGLIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/vcglib)
+
 target_include_directories(MeshSelectEdit PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/glad/include
+  ${VCGLIB_DIR}
+  ${VCGLIB_DIR}/eigenlib
   ${IMGUI_DIR}
   ${IMGUI_DIR}/backends
 )

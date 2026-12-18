@@ -1,4 +1,6 @@
 #include "app/Application.hpp"
+#include "mesh/MeshSmooth.hpp"
+#include "mesh/MeshSimplify.hpp"
 
 #include <glad/glad.h>
 #include "imgui.h"
@@ -335,11 +337,18 @@ void Application::deleteSelected() {
         return;
     }
     mesh_.deleteCells(selected_);
+    afterMeshTopologyEdit("已删选中，三角=" + std::to_string(mesh_.triangleCount()));
+}
+
+// 平滑/简化/删面后共用：选区与测地图失效，网格需重传 GPU
+void Application::afterMeshTopologyEdit(const std::string& okStatus) {
     selected_.clear();
+    tools_.clearSelectionVisual();
     measure_.clearAll();
     measure_.invalidateGraph();
+    mesh_.uploadHintDirty();
     syncGpu();
-    status_ = "已删选中，三角=" + std::to_string(mesh_.triangleCount());
+    status_ = okStatus;
 }
 
 void Application::drawOverlay() {
@@ -474,6 +483,58 @@ void Application::frame() {
     }
     if (ImGui::Button("重载 OBJ / 球")) reloadMesh(objPath_);
     ImGui::Text("Texture: %s", renderer_.hasTexture() ? "yes" : "no");
+
+    // ---- 网格处理：Laplacian 平滑 + QEM 边坍缩简化（vcglib）----
+    // 原理与参数含义：docs/网格平滑与简化原理.md
+    ImGui::Separator();
+    ImGui::Text("网格处理 (vcglib / MeshLab)");
+    ImGui::Text("当前面数: %zu   顶点数: %zu", mesh_.triangleCount(), mesh_.vertexCount());
+
+    // 平滑：不改拓扑，只扩散顶点位置；轮数↑ → 更光顺但更易缩体积
+    ImGui::SliderInt("平滑迭代", &smoothSteps_, 1, 50);
+    ImGui::Checkbox("Cotangent 权重", &smoothCotangent_);
+    ImGui::SameLine();
+    ImGui::Checkbox("平滑边界", &smoothBoundary_);
+    if (ImGui::Button("执行平滑")) {
+        status_ = "平滑中…";
+        MeshSmoothParams sp;
+        sp.steps = smoothSteps_;
+        sp.cotangentWeight = smoothCotangent_;
+        sp.smoothBoundary = smoothBoundary_;
+        std::string e;
+        if (meshLaplacianSmooth(mesh_, sp, e)) {
+            // 拓扑/几何变了：清选区与测量图，并标记 GPU 重传
+            afterMeshTopologyEdit("平滑完成 | tris=" + std::to_string(mesh_.triangleCount()) +
+                                  " verts=" + std::to_string(mesh_.vertexCount()));
+        } else {
+            status_ = "平滑失败: " + e;
+        }
+    }
+
+    // 简化：反复坍缩代价最小的边，直到面数 ≤ 目标；首次默认目标 = 当前/2
+    if (simplifyTargetFaces_ <= 0 && mesh_.triangleCount() > 0)
+        simplifyTargetFaces_ = static_cast<int>(std::max<size_t>(1, mesh_.triangleCount() / 2));
+    ImGui::InputInt("目标面数", &simplifyTargetFaces_);
+    if (simplifyTargetFaces_ < 1) simplifyTargetFaces_ = 1;
+    ImGui::Checkbox("保边界", &simplifyPreserveBoundary_);
+    ImGui::SameLine();
+    ImGui::Checkbox("最优顶点位置", &simplifyOptimalPlacement_);
+    if (ImGui::Button("执行简化")) {
+        status_ = "简化中…";
+        MeshSimplifyParams qp;
+        qp.targetFaceNum = simplifyTargetFaces_;
+        qp.preserveBoundary = simplifyPreserveBoundary_;
+        qp.optimalPlacement = simplifyOptimalPlacement_;
+        std::string e;
+        if (meshQuadricSimplify(mesh_, qp, e)) {
+            // 简化后把「下一刀」默认再设为新面数的一半，方便连续减面
+            simplifyTargetFaces_ = static_cast<int>(std::max<size_t>(1, mesh_.triangleCount() / 2));
+            afterMeshTopologyEdit("简化完成 | tris=" + std::to_string(mesh_.triangleCount()) +
+                                  " verts=" + std::to_string(mesh_.vertexCount()));
+        } else {
+            status_ = "简化失败: " + e;
+        }
+    }
 
     ImGui::Separator();
     ImGui::Text("Tris: %zu  Verts: %zu  Selected: %zu  Measures: %zu", mesh_.triangleCount(),
